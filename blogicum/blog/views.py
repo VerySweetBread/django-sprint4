@@ -4,9 +4,10 @@ from django.core.paginator import Paginator
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
-from .forms import PostForm, ProfileForm
-from .models import Category, Post
+from .forms import CommentForm, PostForm, ProfileForm
+from .models import Category, Comment, Post
 
 POSTS_PER_PAGE = 10
 
@@ -70,9 +71,16 @@ def visible_post(request, post_id):
     )
 
 
+def render_detail(request, post, form):
+    return render(request, 'blog/detail.html', {
+        'post': post, 'form': form,
+        'comments': post.comments.select_related('author'),
+    })
+
+
 def post_detail(request, post_id):
     post = visible_post(request, post_id)
-    return render(request, 'blog/detail.html', {'post': post})
+    return render_detail(request, post, CommentForm())
 
 
 @login_required
@@ -104,3 +112,43 @@ def delete_post(request, post_id):
     return render(request, 'blog/create.html', {
         'form': PostForm(instance=post),
     })
+
+
+@login_required
+@require_POST
+def add_comment(request, post_id):
+    post = visible_post(request, post_id)
+    form = CommentForm(request.POST, instance=Comment(
+        post=post, author=request.user,
+    ))
+    if form.is_valid():
+        form.save()
+        return redirect('blog:post_detail', post_id)
+    return render_detail(request, post, form)
+
+
+def own_comment(request, post_id, comment_id):
+    return get_object_or_404(Comment, pk=comment_id, post_id=post_id,
+                             author=request.user)
+
+
+@login_required
+def edit_comment(request, post_id, comment_id):
+    comment = own_comment(request, post_id, comment_id)
+    form = CommentForm(request.POST if request.method == 'POST' else None,
+                       instance=comment)
+    if form.is_valid():
+        form.save()
+        return redirect('blog:post_detail', post_id)
+    return render(request, 'blog/comment.html', {
+        'comment': comment, 'form': form,
+    })
+
+
+@login_required
+def delete_comment(request, post_id, comment_id):
+    comment = own_comment(request, post_id, comment_id)
+    if request.method == 'POST':
+        comment.delete()
+        return redirect('blog:post_detail', post_id)
+    return render(request, 'blog/comment.html', {'comment': comment})
