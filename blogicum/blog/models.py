@@ -58,6 +58,7 @@ class Post(PublishedModel):
 
     title = models.CharField('Заголовок', max_length=256)
     text = models.TextField('Текст')
+    image = models.ImageField('Изображение', upload_to='posts/', blank=True)
     pub_date = models.DateTimeField(
         'Дата и время публикации',
         help_text=(
@@ -94,3 +95,21 @@ class Post(PublishedModel):
 
     def __str__(self):
         return self.title
+
+
+class Comment(models.Model):
+    post = models.ForeignKey(
+        Post, on_delete=models.CASCADE, related_name='comments',
+        verbose_name='Публикация',
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name='comments', verbose_name='Автор',
+    )
+    text = models.TextField('Текст комментария')
+    created_at = models.DateTimeField('Добавлено', auto_now_add=True)
+
+    class Meta:
+        ordering = ('created_at', 'pk')
+        verbose_name = 'комментарий'
+        verbose_name_plural = 'Комментарии'

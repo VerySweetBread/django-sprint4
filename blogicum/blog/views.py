@@ -5,7 +5,7 @@ from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
-from .forms import ProfileForm
+from .forms import PostForm, ProfileForm
 from .models import Category, Post
 
 POSTS_PER_PAGE = 10
@@ -17,41 +17,26 @@ def published():
 
 
 def post_page(request, posts):
-    posts = posts.select_related('author', 'category', 'location')
+    posts = posts.select_related('author', 'category', 'location').annotate(
+        comment_count=Count('comments')
+    ).order_by('-pub_date', '-pk')
     return Paginator(posts, POSTS_PER_PAGE).get_page(request.GET.get('page'))
 
 
-
-
-def _published_posts():
-    return Post.objects.filter(
-        is_published=True,
-        category__is_published=True,
-        pub_date__lte=timezone.now(),
-    ).select_related('author', 'category', 'location')
-
-
 def index(request):
-    """Показать пять последних доступных публикаций."""
-    return render(
-        request, 'blog/index.html', {'post_list': _published_posts()[:5]}
-    )
-
-
-def post_detail(request, id):
-    """Показать доступную публикацию или вернуть 404."""
-    post = get_object_or_404(_published_posts(), pk=id)
-    return render(request, 'blog/detail.html', {'post': post})
+    posts = Post.objects.filter(published())
+    return render(request, 'blog/index.html', {
+        'page_obj': post_page(request, posts),
+    })
 
 
 def category_posts(request, category_slug):
-    """Показать публикации категории или вернуть 404 для скрытой категории."""
     category = get_object_or_404(
-        Category, slug=category_slug, is_published=True
+        Category, slug=category_slug, is_published=True,
     )
     return render(request, 'blog/category.html', {
         'category': category,
-        'post_list': _published_posts().filter(category=category),
+        'page_obj': post_page(request, category.posts.filter(published())),
     })
 
 
@@ -73,3 +58,49 @@ def edit_profile(request):
         owner = form.save()
         return redirect('blog:profile', owner.username)
     return render(request, 'blog/user.html', {'form': form})
+
+
+def visible_post(request, post_id):
+    visibility = published()
+    if request.user.is_authenticated:
+        visibility |= Q(author=request.user)
+    return get_object_or_404(
+        Post.objects.select_related('author', 'category', 'location'),
+        visibility, pk=post_id,
+    )
+
+
+def post_detail(request, post_id):
+    post = visible_post(request, post_id)
+    return render(request, 'blog/detail.html', {'post': post})
+
+
+@login_required
+def post_form(request, post_id=None):
+    post = (get_object_or_404(Post, pk=post_id) if post_id is not None
+            else Post(author=request.user))
+    if post.author_id != request.user.pk:
+        return redirect('blog:post_detail', post.pk)
+    if request.method == 'POST':
+        form = PostForm(request.POST, request.FILES, instance=post)
+    else:
+        form = PostForm(instance=post)
+    if form.is_valid():
+        form.save()
+        if post_id is None:
+            return redirect('blog:profile', request.user.username)
+        return redirect('blog:post_detail', post.pk)
+    return render(request, 'blog/create.html', {'form': form})
+
+
+@login_required
+def delete_post(request, post_id):
+    post = get_object_or_404(Post, pk=post_id)
+    if post.author_id != request.user.pk:
+        return redirect('blog:post_detail', post.pk)
+    if request.method == 'POST':
+        post.delete()
+        return redirect('blog:profile', request.user.username)
+    return render(request, 'blog/create.html', {
+        'form': PostForm(instance=post),
+    })
